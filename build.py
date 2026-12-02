@@ -5,10 +5,12 @@ Only articles whose `publish` time (Europe/Bratislava) is in the past are includ
 Usage: python build.py <base_url>   e.g. https://user.github.io/english-reading/
 """
 import html
+import re
 import sys
 from datetime import datetime
 from email.utils import format_datetime
 from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import markdown
@@ -18,6 +20,35 @@ ROOT = Path(__file__).parent
 OUT = ROOT / "_site"
 FEED_TITLE = "Daily English Reading"
 FEED_DESC = "Krátke články v americkej angličtine (A2–B1) so slovíčkami a gramatikou."
+
+
+WORD_SECTIONS = {"New words", "Other words"}
+PHRASE_SECTIONS = {"Useful phrases"}
+WORD_RE = re.compile(r"^- \*\*(.+?)\*\*(.*?) – (.+)$")
+PHRASE_RE = re.compile(r"^- \*(.+?)\*(.*?) – (.+)$")
+
+
+def pron_url(term: str) -> str:
+    """Merriam-Webster (American English) page with an audio button."""
+    word = re.sub(r"\(.*?\)", "", term.split("/")[0]).strip().lower()
+    return "https://www.merriam-webster.com/dictionary/" + quote(word)
+
+
+def process_body(body: str, meta: dict) -> str:
+    """Links vocabulary to pronunciation and collects glossary entries."""
+    section, out = None, []
+    meta["words"], meta["phrases"] = [], []
+    for line in body.splitlines():
+        if line.startswith("### "):
+            section = line[4:].strip()
+        elif section in WORD_SECTIONS and (m := WORD_RE.match(line)):
+            term, extra, trans = m.groups()
+            meta["words"].append((term + extra, trans))
+            line = f"- **[{term}]({pron_url(term)})**{extra} – {trans}"
+        elif section in PHRASE_SECTIONS and (m := PHRASE_RE.match(line)):
+            meta["phrases"].append((m.group(1) + m.group(2), m.group(3)))
+        out.append(line)
+    return "\n".join(out)
 
 
 def parse(path: Path) -> dict:
@@ -31,8 +62,38 @@ def parse(path: Path) -> dict:
         meta[key.strip()] = value.strip()
     meta["id"] = path.stem
     meta["publish_dt"] = datetime.strptime(meta["publish"], "%Y-%m-%d %H:%M").replace(tzinfo=TZ)
-    meta["html"] = markdown.markdown(body.strip())
+    meta["html"] = markdown.markdown(process_body(body.strip(), meta))
     return meta
+
+
+def glossary(published: list) -> str:
+    def rows(kind: str, link_audio: bool) -> str:
+        seen, entries = set(), []
+        for a in sorted(published, key=lambda a: a["publish_dt"]):
+            for term, trans in a[kind]:
+                key = term.lower().strip()
+                if key not in seen:
+                    seen.add(key)
+                    entries.append((term, trans, a))
+        entries.sort(key=lambda e: e[0].lower().lstrip("*"))
+        out = []
+        for term, trans, a in entries:
+            t = html.escape(term)
+            if link_audio:
+                t = f"<a href=\"{pron_url(term)}\">{t}</a>"
+            out.append(
+                f"<tr><td><strong>{t}</strong></td><td>{html.escape(trans)}</td>"
+                f"<td><a href=\"articles/{a['id']}.html\">{html.escape(a['title'])}</a></td></tr>"
+            )
+        return "".join(out)
+
+    table = "<table>{}</table>"
+    return (
+        "<h1>Slovník</h1><p>Klikni na slovo a na stránke Merriam-Webster si pusti americkú výslovnosť.</p>"
+        "<h2>Slovíčka</h2>" + table.format(rows("words", True))
+        + "<h2>Frázy</h2>" + table.format(rows("phrases", False))
+        + "<p><a href=\"index.html\">← Všetky články</a></p>"
+    )
 
 
 def page(title: str, body: str) -> str:
@@ -41,7 +102,7 @@ def page(title: str, body: str) -> str:
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
         f"<title>{html.escape(title)}</title>"
         "<style>body{font-family:Georgia,serif;max-width:40rem;margin:2rem auto;padding:0 1rem;"
-        "line-height:1.6;color:#222}h1{line-height:1.2}a{color:#1a5fb4}</style>"
+        "line-height:1.6;color:#222}h1{line-height:1.2}a{color:#1a5fb4}table{border-collapse:collapse;width:100%}td{border-bottom:1px solid #ddd;padding:.3rem .4rem;vertical-align:top}</style>"
         f"</head><body>{body}</body></html>"
     )
 
@@ -62,7 +123,9 @@ def main() -> None:
 
     (OUT / "articles").mkdir(parents=True, exist_ok=True)
     items = []
+    footer = f"<p>📖 <a href=\"{base}glossary.html\">Slovník všetkých slovíčok a fráz</a></p>"
     for a in published:
+        a["html"] += footer
         link = f"{base}articles/{a['id']}.html"
         (OUT / "articles" / f"{a['id']}.html").write_text(
             page(a["title"], f"<h1>{html.escape(a['title'])}</h1>{a['html']}"
@@ -99,10 +162,11 @@ def main() -> None:
         for a in published
     )
     (OUT / "index.html").write_text(
-        page(FEED_TITLE, f"<h1>{FEED_TITLE}</h1><p>RSS: <a href=\"feed.xml\">{base}feed.xml</a></p>"
+        page(FEED_TITLE, f"<h1>{FEED_TITLE}</h1><p>RSS: <a href=\"feed.xml\">{base}feed.xml</a> · <a href=\"glossary.html\">Slovník</a></p>"
                          f"<ul>{links}</ul>"),
         encoding="utf-8",
     )
+    (OUT / "glossary.html").write_text(page("Slovník", glossary(published)), encoding="utf-8")
     print(f"{len(published)} of {len(articles)} articles published")
 
 
