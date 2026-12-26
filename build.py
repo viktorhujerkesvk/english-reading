@@ -22,7 +22,7 @@ FEED_TITLE = "Daily English Reading"
 FEED_DESC = "Krátke články v americkej angličtine (A2–B1) so slovíčkami a gramatikou."
 
 
-WORD_SECTIONS = {"New words", "Other words"}
+WORD_SECTIONS = {"New words", "Other words", "Review", "Topic words", "Verbs of the week"}
 PHRASE_SECTIONS = {"Useful phrases"}
 WORD_RE = re.compile(r"^- \*\*(.+?)\*\*(.*?) – (.+)$")
 PHRASE_RE = re.compile(r"^- \*(.+?)\*(.*?) – (.+)$")
@@ -30,7 +30,7 @@ PHRASE_RE = re.compile(r"^- \*(.+?)\*(.*?) – (.+)$")
 
 def pron_url(term: str) -> str:
     """Merriam-Webster (American English) page with an audio button."""
-    word = re.sub(r"\(.*?\)", "", term.split("/")[0]).strip().lower()
+    word = re.sub(r"\(.*?\)", "", re.split(r"[/→]", term)[0]).strip().lower()
     return "https://www.merriam-webster.com/dictionary/" + quote(word)
 
 
